@@ -1,4 +1,4 @@
-name: RGB Build
+name: FaziMic Debug APK
 on:
   workflow_dispatch:
 jobs:
@@ -13,10 +13,27 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - run: unzip EarMic.zip
-      - run: gradle assembleDebug
+      - name: Unpack project
+        run: unzip -q EarMic.zip
+      - name: Apply FaziMic source changes
+        run: python3 .github/scripts/apply_fazimic.py EarMic
+      - name: Build and run unit tests
         working-directory: EarMic
+        run: gradle assembleDebug testDebugUnitTest
+      - name: Prepare APK and source archive
+        run: |
+          cp EarMic/app/build/outputs/apk/debug/app-debug.apk FaziMic-debug.apk
+          zip -qr FaziMic-source.zip EarMic
+      - name: Upload source archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: FaziMic-source
+          path: FaziMic-source.zip
+          if-no-files-found: error
+          retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
-          name: EarMic-RGB-apk
-          path: EarMic/app/build/outputs/apk/debug/*.apk
+          name: FaziMic-debug-apk
+          path: FaziMic-debug.apk
+          if-no-files-found: error
+          retention-days: 30
