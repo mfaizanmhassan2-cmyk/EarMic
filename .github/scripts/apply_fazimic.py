@@ -197,8 +197,225 @@ edit("app/src/main/java/com/example/earmic/Devices.kt", lambda s: s.replace("Sho
 edit("app/src/main/AndroidManifest.xml", lambda s: s.replace('android:label="EarMic"', 'android:label="FaziMic"'))
 
 def patch_gradle(s: str) -> str:
-    s = replace_once(s, 'versionCode = 1619', 'versionCode = 1620', 'version code')
-    return replace_once(s, 'versionName = "2.10"', 'versionName = "2.11"', 'version name')
+    s = replace_once(s, 'versionCode = 1619', 'versionCode = 1621', 'version code')
+    return replace_once(s, 'versionName = "2.10"', 'versionName = "3.0"', 'version name')
 
 edit("app/build.gradle.kts", patch_gradle)
 print("FaziMic source patch applied successfully")
+
+# FaziMic 3.0 appearance controls and Bluetooth capability diagnostics.
+def patch_v3(s: str) -> str:
+    if "FaziMic 3.0 appearance controls" in s:
+        raise SystemExit("FaziMic 3.0 patch already applied")
+    s = replace_once(s,
+        "    private val bg = Color.rgb(18, 19, 22)\n    private val card = Color.rgb(30, 32, 37)\n",
+        """    // FaziMic 3.0 appearance controls
+    private val theme: String
+        get() = prefs().getString("faziTheme", "neon") ?: "neon"
+    private val bg: Int
+        get() = when (theme) {
+            "light" -> Color.rgb(242, 246, 252)
+            "dark" -> Color.rgb(15, 17, 22)
+            "custom" -> prefs().getInt("faziBackground", Color.rgb(12, 14, 20))
+            else -> Color.rgb(7, 10, 20)
+        }
+    private val card: Int
+        get() = when (theme) {
+            "light" -> Color.rgb(255, 255, 255)
+            "dark" -> Color.rgb(29, 32, 40)
+            "custom" -> prefs().getInt("faziCard", Color.rgb(25, 28, 40))
+            else -> Color.rgb(17, 23, 39)
+        }
+    private val textColor: Int
+        get() = prefs().getInt("faziTextColor",
+            if (theme == "light") Color.rgb(25, 31, 45) else Color.WHITE)
+    private val animationSpeed: Int
+        get() = prefs().getInt("faziAnimSpeed", 3).coerceIn(1, 5)
+    private val glowIntensity: Int
+        get() = prefs().getInt("faziGlow", 6).coerceIn(1, 10)
+""", "theme palette")
+    s = replace_once(s,
+        "    private fun shape(color: Int, radius: Int, stroke: Int? = null) = GradientDrawable().apply {",
+        r'''    private fun showAppearanceDialog() {
+        val names = arrayOf("Cyberpunk Neon", "Dark", "Light", "Custom")
+        val keys = arrayOf("neon", "dark", "light", "custom")
+        val selected = keys.indexOf(theme).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle("Choose FaziMic theme")
+            .setSingleChoiceItems(names, selected) { dialog, which ->
+                prefs().edit().putString("faziTheme", keys[which]).apply()
+                dialog.dismiss()
+                recreate()
+            }
+            .setNeutralButton("Animation & glow") { _, _ -> showMotionDialog() }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showMotionDialog() {
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+        }
+        var speed = animationSpeed
+        var glow = glowIntensity
+        fun addControl(name: String, initial: Int, max: Int, update: (Int) -> Unit) {
+            val caption = label("$name: $initial", 14f, textColor, true)
+            content.addView(caption)
+            val seek = SeekBar(this).apply {
+                this.max = max
+                progress = initial
+                progressTintList = ColorStateList.valueOf(accent)
+                thumbTintList = ColorStateList.valueOf(accent)
+            }
+            seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
+                    val v = value.coerceAtLeast(1)
+                    caption.text = "$name: $v"
+                    update(v)
+                }
+                override fun onStartTrackingTouch(bar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(bar: SeekBar?) = Unit
+            })
+            content.addView(seek)
+        }
+        addControl("Animation speed", speed, 5) { speed = it }
+        addControl("Glow intensity", glow, 10) { glow = it }
+        AlertDialog.Builder(this)
+            .setTitle("Motion and glow")
+            .setView(content)
+            .setPositiveButton("Save") { _, _ ->
+                prefs().edit().putInt("faziAnimSpeed", speed).putInt("faziGlow", glow).apply()
+                recreate()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showTextColorDialog() {
+        var red = Color.red(textColor)
+        var green = Color.green(textColor)
+        var blue = Color.blue(textColor)
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+        }
+        val preview = label("FaziMic text preview", 20f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(16), dp(8), dp(16))
+        }
+        content.addView(preview)
+        fun refreshPreview() {
+            val color = Color.rgb(red, green, blue)
+            preview.setTextColor(color)
+            preview.background = shape(card, dp(12), color)
+        }
+        fun channel(name: String, initial: Int, update: (Int) -> Unit) {
+            val caption = label("$name: $initial", 13f, textColor)
+            content.addView(caption)
+            val seek = SeekBar(this).apply {
+                max = 255
+                progress = initial
+                progressTintList = ColorStateList.valueOf(accent)
+                thumbTintList = ColorStateList.valueOf(accent)
+            }
+            seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
+                    update(value)
+                    caption.text = "$name: $value"
+                    refreshPreview()
+                }
+                override fun onStartTrackingTouch(bar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(bar: SeekBar?) = Unit
+            })
+            content.addView(seek)
+        }
+        channel("Red", red) { red = it }
+        channel("Green", green) { green = it }
+        channel("Blue", blue) { blue = it }
+        refreshPreview()
+        AlertDialog.Builder(this)
+            .setTitle("Customize text color")
+            .setView(content)
+            .setPositiveButton("Apply") { _, _ ->
+                prefs().edit().putInt("faziTextColor", Color.rgb(red, green, blue)).apply()
+                recreate()
+            }
+            .setNeutralButton("Reset") { _, _ ->
+                prefs().edit().remove("faziTextColor").apply()
+                recreate()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showBluetoothCapabilityDialog() {
+        val manager = getSystemService(AudioManager::class.java)
+        val outputs = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter {
+            it.type == 7 || it.type == 8 || (Build.VERSION.SDK_INT >= 31 && it.type == 26)
+        }
+        val inputs = manager.getDevices(AudioManager.GET_DEVICES_INPUTS).filter {
+            it.type == 7 || (Build.VERSION.SDK_INT >= 31 && it.type == 26)
+        }
+        val outputNames = outputs.map { it.productName.toString() }.distinct()
+        val inputNames = inputs.map { it.productName.toString() }.distinct()
+        val message = buildString {
+            append("Bluetooth audio outputs visible to Android: " + outputs.size)
+            if (outputNames.isNotEmpty()) append("\n" + outputNames.joinToString("\n"))
+            append("\n\nBluetooth microphone inputs visible to Android: " + inputs.size)
+            if (inputNames.isNotEmpty()) append("\n" + inputNames.joinToString("\n"))
+            append("\n\nAndroid usually exposes one active Bluetooth communication microphone route. Two earbuds may play audio together only when the phone supports system audio sharing. Two Bluetooth microphones at the same time are not guaranteed.")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Bluetooth capability check")
+            .setMessage(message)
+            .setPositiveButton("OK", null)
+            .show()
+    }
+
+    private fun shape(color: Int, radius: Int, stroke: Int? = null) = GradientDrawable().apply {''',
+        "appearance and Bluetooth diagnostics methods")
+    s = replace_once(s,
+        "        setTextColor(color)\n        if (bold) setTypeface(null, Typeface.BOLD)",
+        "        setTextColor(if (color == Color.WHITE || color == Color.LTGRAY) textColor else color)\n        if (bold) setTypeface(null, Typeface.BOLD)",
+        "custom text color")
+    s = replace_once(s,
+        "        root.addView(button(\"Customize RGB colors\") { showRgbDialog() })",
+        """        root.addView(button("Customize RGB colors") { showRgbDialog() })
+        root.addView(button("Futuristic theme settings") { showAppearanceDialog() })
+        root.addView(button("Customize text color") { showTextColorDialog() })
+        root.addView(button("Check dual-earbud support") { showBluetoothCapabilityDialog() })""",
+        "appearance buttons")
+    s = replace_once(s,
+        "private class GlowBorderView(context: Context, private val accentColor: () -> Int) : View(context)",
+        "private class GlowBorderView(context: Context, private val accentColor: () -> Int, private val intensity: () -> Int, private val speed: () -> Int) : View(context)",
+        "glow view constructor")
+    s = replace_once(s,
+        "            paint.setShadowLayer(dp(context, 11f), 0f, 0f, color)",
+        """            val pulse = ((sin(System.nanoTime().toDouble() / 1_000_000_000.0 * speed() * 1.7) + 1.0) / 2.0)
+            paint.alpha = (150 + pulse * 105).toInt().coerceIn(0, 255)
+            paint.setShadowLayer(dp(context, 3f + intensity() * 1.5f), 0f, 0f, color)""",
+        "animated glow intensity")
+    s = replace_once(s,
+        "private class AnimatedEqualizerView(context: Context, private val accentColor: () -> Int) : View(context)",
+        "private class AnimatedEqualizerView(context: Context, private val accentColor: () -> Int, private val speed: () -> Int, private val intensity: () -> Int) : View(context)",
+        "equalizer view constructor")
+    s = replace_once(s,
+        "            val phase = (System.nanoTime() % 2_400_000_000L).toFloat() / 2_400_000_000f",
+        "            val phase = (System.nanoTime() % 2_400_000_000L).toFloat() / 2_400_000_000f * speed()",
+        "equalizer speed")
+    s = replace_once(s,
+        "            paint.color = accentColor()\n            for (i in 0 until count)",
+        "            paint.color = accentColor()\n            paint.alpha = (90 + intensity() * 16).coerceIn(0, 255)\n            for (i in 0 until count)",
+        "equalizer glow intensity")
+    s = replace_once(s,
+        "        val equalizer = AnimatedEqualizerView(this) { accent }.apply {",
+        "        val equalizer = AnimatedEqualizerView(this, { accent }, { animationSpeed }, { glowIntensity }).apply {",
+        "equalizer construction")
+    s = replace_once(s,
+        "            addView(GlowBorderView(this@MainActivity) { accent }, FrameLayout.LayoutParams(",
+        "            addView(GlowBorderView(this@MainActivity, { accent }, { glowIntensity }, { animationSpeed }), FrameLayout.LayoutParams(",
+        "glow construction")
+    return s
+
+edit("app/src/main/java/com/example/earmic/MainActivity.kt", patch_v3)
