@@ -1,10 +1,12 @@
-name: Build APK
+name: Build FaziMic APK
 on:
   push:
+    branches:
+      - '**'
   workflow_dispatch:
     inputs:
       version:
-        description: "Publish a release for this version, for example 2.10 (leave empty to only build)"
+        description: "Publish a signed release for this version (requires repository signing secrets)"
         required: false
         default: ""
 permissions:
@@ -21,34 +23,75 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - run: unzip EarMic.zip
-      - run: gradle assembleRelease -x lintVitalRelease
+      - name: Unpack Android project
+        run: unzip -q EarMic.zip
+      - name: Apply FaziMic source changes
+        run: python3 .github/scripts/apply_fazimic.py EarMic
+      - name: Build and verify debug APK
         working-directory: EarMic
-      - name: Sign with the permanent key
+        run: gradle assembleDebug testDebugUnitTest
+      - name: Prepare installable debug APK and source archive
+        run: |
+          cp EarMic/app/build/outputs/apk/debug/app-debug.apk FaziMic-debug.apk
+          zip -qr FaziMic-source.zip EarMic
+      - name: Upload source archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: FaziMic-source
+          path: FaziMic-source.zip
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload debug APK (available even without a release key)
+        uses: actions/upload-artifact@v4
+        with:
+          name: FaziMic-debug-apk
+          path: FaziMic-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+      - name: Check whether a release signing key is configured
+        id: signing
+        shell: bash
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEY_PASSWORD" ]; then
-            echo "The secrets KEYSTORE_BASE64 and KEY_PASSWORD are missing"; exit 1
+          if [[ -n "$KEYSTORE_BASE64" && -n "$KEY_PASSWORD" ]]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
           fi
+      - name: Build release APK
+        if: steps.signing.outputs.configured == 'true'
+        working-directory: EarMic
+        run: gradle assembleRelease -x lintVitalRelease
+      - name: Sign and verify release APK
+        if: steps.signing.outputs.configured == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
           echo "$KEYSTORE_BASE64" | tr -d ' \r\n' | base64 -d > ks.p12
           ALIAS=$(keytool -list -keystore ks.p12 -storetype PKCS12 -storepass "$KEY_PASSWORD" | grep -i PrivateKeyEntry | head -1 | cut -d, -f1)
-          echo "Key alias: $ALIAS"
-          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          test -n "$ALIAS"
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           "$BT/zipalign" -p -f 4 EarMic/app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
-          "$BT/apksigner" sign --ks ks.p12 --ks-pass env:KEY_PASSWORD --ks-key-alias "$ALIAS" --key-pass env:KEY_PASSWORD --out EarMic.apk aligned.apk
-          "$BT/apksigner" verify --print-certs EarMic.apk | grep -i "SHA-256"
-          rm -f ks.p12
-      - uses: actions/upload-artifact@v4
+          "$BT/apksigner" sign --ks ks.p12 --ks-pass env:KEY_PASSWORD --ks-key-alias "$ALIAS" --key-pass env:KEY_PASSWORD --out FaziMic.apk aligned.apk
+          "$BT/apksigner" verify --verbose FaziMic.apk
+          rm -f ks.p12 aligned.apk
+      - name: Upload signed release APK
+        if: steps.signing.outputs.configured == 'true'
+        uses: actions/upload-artifact@v4
         with:
-          name: EarMic-apk
-          path: EarMic.apk
-      - name: Publish release
-        if: github.event_name == 'workflow_dispatch' && inputs.version != ''
+          name: FaziMic-release-apk
+          path: FaziMic.apk
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish signed release
+        if: github.event_name == 'workflow_dispatch' && inputs.version != '' && steps.signing.outputs.configured == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
         run: |
-          TAG="EarMic_v${VERSION}"
-          gh release create "$TAG" EarMic.apk --repo "${{ github.repository }}" --title "$TAG" --notes-file RELEASE_NOTES.md --target "${{ github.sha }}" --latest
+          TAG="FaziMic_v${VERSION}"
+          gh release create "$TAG" FaziMic.apk --repo "${{ github.repository }}" --title "$TAG" --notes "FaziMic Android app release." --target "${{ github.sha }}" --latest
