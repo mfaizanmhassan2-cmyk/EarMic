@@ -50,7 +50,7 @@ RGB_AND_ANIMATION = r'''    private fun showRgbDialog() {
                 setPadding(0, dp(12), 0, 0)
             }
             val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            val value = label("$name: $initial", 14f, Color.WHITE, true).apply {
+            val value = label("$name: $initial", 14f, Color.rgb(35, 40, 48), true).apply {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
             line.addView(value)
