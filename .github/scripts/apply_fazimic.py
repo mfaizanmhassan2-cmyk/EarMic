@@ -419,3 +419,85 @@ def patch_v3(s: str) -> str:
     return s
 
 edit("app/src/main/java/com/example/earmic/MainActivity.kt", patch_v3)
+
+# FaziMic 3.0: separate user preferences for communication microphone and media output.
+def patch_v4_main(s: str) -> str:
+    s = replace_once(s,
+        '        root.addView(button("Check dual-earbud support") { showBluetoothCapabilityDialog() })',
+        '''        root.addView(button("Separate Mic / Audio selection") { showRoutingDialog() })
+        root.addView(button("Check dual-earbud support") { showBluetoothCapabilityDialog() })''',
+        "separate routing button")
+    s = replace_once(s,
+        "    private fun showBluetoothCapabilityDialog() {",
+        r'''    private fun showRoutingDialog() {
+        val list = bondedAudio()
+        if (list.isEmpty()) {
+            AlertDialog.Builder(this).setTitle("No paired audio devices")
+                .setMessage("Pair both Bluetooth devices in Android Bluetooth settings first.")
+                .setPositiveButton("OK", null).show()
+            return
+        }
+        fun choose(which: String, title: String, note: String) {
+            val key = if (which == "mic") "micDevice" else "audioDevice"
+            val current = prefs().getString(key, "") ?: ""
+            val selected = list.indexOfFirst { it.address.equals(current, true) }
+            AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(note)
+                .setSingleChoiceItems(list.map { it.name ?: it.address }.toTypedArray(), selected) { dialog, index ->
+                    prefs().edit().putString(key, list[index].address).apply()
+                    dialog.dismiss()
+                    pokeService()
+                    refresh()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Independent device preferences")
+            .setItems(arrayOf("Choose microphone device", "Choose audio output device", "Clear both selections")) { _, index ->
+                when (index) {
+                    0 -> choose("mic", "Microphone device",
+                        "FaziMic will request this device for the communication microphone when Android exposes a selectable route. Android 10 may not allow an app to force a specific SCO headset.")
+                    1 -> choose("audio", "Audio output device",
+                        "This saves your preferred output device. Android 10 does not provide a standard app API to force other apps' media audio to a chosen Bluetooth headset; the phone's Bluetooth audio settings remain in control.")
+                    2 -> {
+                        prefs().edit().remove("micDevice").remove("audioDevice").apply()
+                        pokeService()
+                        refresh()
+                    }
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showBluetoothCapabilityDialog() {''',
+        "separate routing dialog")
+    return s
+
+edit("app/src/main/java/com/example/earmic/MainActivity.kt", patch_v4_main)
+
+def patch_v4_devices(s: str) -> str:
+    anchor = '        val all = Compat.routes(am).filter { isBt(it.type) && !isExcludedRoute(c, it) }\n'
+    replacement = anchor + '''        val micPreferred = prefs(c).getString("micDevice", "") ?: ""
+        val available = if (micPreferred.isBlank()) all else all.filter {
+            it.address.equals(micPreferred, true)
+        }
+'''
+    s = replace_once(s, anchor, replacement, "mic preferred route filter")
+    s = replace_once(s,
+        '        val chosen = all.filter { inSelection(c, it.address) }',
+        '        val chosen = available.filter { inSelection(c, it.address) }',
+        "selected route candidates")
+    s = replace_once(s,
+        '        val pool = if (!restricted(c)) all\n            else if (chosen.isNotEmpty()) chosen\n            else if (chosenConnected || !connectedKnown) all\n            else emptyList()',
+        '''        val pool = if (micPreferred.isNotBlank()) available
+            else if (!restricted(c)) all
+            else if (chosen.isNotEmpty()) chosen
+            else if (chosenConnected || !connectedKnown) all
+            else emptyList()''',
+        "mic route selection pool")
+    return s
+
+edit("app/src/main/java/com/example/earmic/Devices.kt", patch_v4_devices)
