@@ -115,7 +115,8 @@ CUSTOM_VIEWS = r'''    private class GlowBorderView(context: Context, private va
         }
     }
 
-    private class AnimatedEqualizerView(context: Context, private val accentColor: () -> Int,\n        private val animationsEnabled: () -> Boolean) : View(context) {
+    private class AnimatedEqualizerView(context: Context, private val accentColor: () -> Int,
+        private val animationsEnabled: () -> Boolean) : View(context) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val rect = RectF()
         override fun onDraw(canvas: Canvas) {
@@ -123,7 +124,8 @@ CUSTOM_VIEWS = r'''    private class GlowBorderView(context: Context, private va
             val count = BAR_COUNT
             val gap = width * 0.012f
             val barWidth = ((width - gap * (count - 1)) / count).coerceAtLeast(1f)
-            val phase = if (animationsEnabled())\n                (System.nanoTime() % 2_400_000_000L).toFloat() / 2_400_000_000f else 0f
+            val phase = if (animationsEnabled())
+                (System.nanoTime() % 2_400_000_000L).toFloat() / 2_400_000_000f else 0f
             val mid = height / 2f
             val maxHalf = height * 0.42f
             paint.color = accentColor()
@@ -136,7 +138,8 @@ CUSTOM_VIEWS = r'''    private class GlowBorderView(context: Context, private va
                 rect.set(left, mid - half, left + barWidth, mid + half)
                 canvas.drawRoundRect(rect, barWidth / 2f, barWidth / 2f, paint)
             }
-            // Cap decorative redraws at 30 fps to reduce CPU and battery use.\n            if (isShown && animationsEnabled()) postInvalidateDelayed(33)
+            // Cap decorative redraws at 30 fps to reduce CPU and battery use.
+            if (isShown && animationsEnabled()) postInvalidateDelayed(33)
         }
         companion object { private const val BAR_COUNT = 30 }
     }
@@ -159,7 +162,10 @@ def patch_main(s: str) -> str:
     s = s.replace('"mic3"', '"fazimic_main"')
     s = s.replace('background = shape(Color.TRANSPARENT, dp(26), Color.DKGRAY)', 'background = shape(Color.TRANSPARENT, dp(26), accent)')
     s = replace_once(s, "        root.addView(header)\n", """        root.addView(header)
-        val equalizer = AnimatedEqualizerView(this, { accent }) {\n            prefs().getBoolean("faziAnimation", true) &&\n                Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f\n        }.apply {
+        val equalizer = AnimatedEqualizerView(this, { accent }) {
+            prefs().getBoolean("faziAnimation", true) &&
+                Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
+        }.apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(64)).apply {
                 topMargin = dp(14)
             }
@@ -167,7 +173,19 @@ def patch_main(s: str) -> str:
             contentDescription = "Animated equalizer decoration; visual only"
         }
         root.addView(equalizer)
-        val animationSwitch = Switch(this).apply {\n            text = "Smooth animations"\n            textSize = 15f\n            setTextColor(Color.WHITE)\n            isChecked = prefs().getBoolean("faziAnimation", true)\n            setPadding(0, dp(10), 0, dp(4))\n            setOnCheckedChangeListener { _, enabled ->\n                prefs().edit().putBoolean("faziAnimation", enabled).apply()\n                equalizer.invalidate()\n            }\n        }\n        root.addView(animationSwitch)\n        root.addView(button("Customize RGB colors") { showRgbDialog() })
+        val animationSwitch = Switch(this).apply {
+            text = "Smooth animations"
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            isChecked = prefs().getBoolean("faziAnimation", true)
+            setPadding(0, dp(10), 0, dp(4))
+            setOnCheckedChangeListener { _, enabled ->
+                prefs().edit().putBoolean("faziAnimation", enabled).apply()
+                equalizer.invalidate()
+            }
+        }
+        root.addView(animationSwitch)
+        root.addView(button("Customize RGB colors") { showRgbDialog() })
 """, "equalizer UI insertion")
     s = s.replace("https://github.com/ashes-remain/FaziMic/releases", "https://github.com/mfaizanmhassan2-cmyk/EarMic/releases")
     s = s.replace("https://github.com/ashes-remain/EarMic/releases", "https://github.com/mfaizanmhassan2-cmyk/EarMic/releases")
